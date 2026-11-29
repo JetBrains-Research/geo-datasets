@@ -89,7 +89,7 @@ Positional arguments:
 
 Flags:
 
-- `--update` - Use the last successful checkpoint next to `geometadb_path`, or start at `2024-03-06` if none exists. Subsequent runs overlap by two days; failures do not advance the checkpoint. Databases in the same directory share a checkpoint. Cannot be combined with explicit dates or `--ignore-failures`.
+- `--update` - Use the last successful checkpoint stored in the `backfill_checkpoint` table of the geometadb database, or start at `2024-03-06` if none exists. Subsequent runs overlap by two days; failures do not advance the checkpoint. Cannot be combined with explicit dates or `--ignore-failures`.
 - `--ignore-failures` - Continue processing even if dataset updates fail.
 - `--skip-existing` - Skip datasets already present in the local database (default behavior is to process them)
 - `--dont-redownload` - Prevents dataset archive files that were downloaded from being redownloaded. However, they will

@@ -220,7 +220,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--update",
         action="store_true",
-        help="Update from the last successful checkpoint next to the database.",
+        help="Update from the last successful checkpoint stored in the database.",
     )
     args = parser.parse_args()
     if args.update and (args.start_date is not None or args.end_date is not None):
