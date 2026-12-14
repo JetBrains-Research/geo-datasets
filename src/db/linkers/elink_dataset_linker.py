@@ -19,6 +19,9 @@ class ELinkDatasetLinker(PaperDatasetLinker):
     EFETCH_REQUEST_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
     ESUMMARY_REQUEST_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
     NUMBER_OF_RETRIES = 3
+    # NCBI silently truncates EFetch/ESummary responses (e.g. to 9999 records) when
+    # too many UIDs are requested at once, so large lists are split into batches.
+    EFETCH_BATCH_SIZE = 500
 
     def __init__(self, http_session: requests.Session):
         self.http_session = http_session
@@ -48,12 +51,23 @@ class ELinkDatasetLinker(PaperDatasetLinker):
         self._fetch_geo_accessions_mapped(geo_ids, result)
         return result
 
+    def _fetch_geo_accessions_mapped(self, geo_ids: List[str], pubmedIdToGSENumber: Dict[str, List[str]]) -> None:
+        """
+        Fetches GEO accessions for the given GEO IDs in batches and populates
+        the result mapping from PubMed ID to GSE accession numbers.
+
+        :param geo_ids: GEO dataset IDs to summarise (``db=gds``).
+        :param pubmedIdToGSENumber: Mutable mapping of PubMed ID → accession list to populate.
+        """
+        for batch in self._split_into_batches(geo_ids):
+            self._fetch_geo_accessions_mapped_batch(batch, pubmedIdToGSENumber)
+
     @tenacity.retry(wait=tenacity.wait_exponential(max=10), stop=tenacity.stop_after_attempt(NUMBER_OF_RETRIES),
                     before_sleep=tenacity.before_sleep_log(logger, logging.WARNING), reraise=True)
     @eutilities_rate_limiter.as_decorator(name="e-utilities", weight=1)
-    def _fetch_geo_accessions_mapped(self, geo_ids: List[str], pubmedIdToGSENumber: Dict[str, List[str]]) -> None:
+    def _fetch_geo_accessions_mapped_batch(self, geo_ids: List[str], pubmedIdToGSENumber: Dict[str, List[str]]) -> None:
         """
-        Fetches GEO accessions for the given GEO IDs via eSummary and populates
+        Fetches GEO accessions for a single batch of GEO IDs via eSummary and populates
         the result mapping from PubMed ID to GSE accession numbers.
 
         Each eSummary DocSum contains a ``PubMedIds`` list and an ``Accession``
@@ -130,14 +144,38 @@ class ELinkDatasetLinker(PaperDatasetLinker):
         except requests.RequestException:
             raise EntrezError("Network error during ELink API call")
 
+    def _fetch_geo_accessions(self, geo_ids: List[str]) -> List[str]:
+        """
+        Fetches GEO accessions for the given GEO IDs from the NCBI E-Utilities,
+        splitting the IDs into batches to avoid truncated responses.
+
+        :param geo_ids: GEO dataset IDs for which to fetch accessions.
+        :return: List of GEO accessions in the same order.
+        """
+        accessions: List[str] = []
+        for batch in self._split_into_batches(geo_ids):
+            accessions.extend(self._fetch_geo_accessions_batch(batch))
+        return accessions
+
+    @staticmethod
+    def _split_into_batches(geo_ids: List[str]) -> List[List[str]]:
+        """
+        Splits GEO IDs into consecutive batches of at most ``EFETCH_BATCH_SIZE``.
+
+        :param geo_ids: GEO dataset IDs to split.
+        :return: List of batches, preserving the original order.
+        """
+        size = ELinkDatasetLinker.EFETCH_BATCH_SIZE
+        return [geo_ids[start:start + size] for start in range(0, len(geo_ids), size)]
+
     @tenacity.retry(wait=tenacity.wait_exponential(max=10), stop=tenacity.stop_after_attempt(NUMBER_OF_RETRIES),
                     before_sleep=tenacity.before_sleep_log(logger, logging.WARNING), reraise=True)
     @eutilities_rate_limiter.as_decorator(name="e-utilities", weight=1)
-    def _fetch_geo_accessions(self, geo_ids: List[str]) -> List[str]:
+    def _fetch_geo_accessions_batch(self, geo_ids: List[str]) -> List[str]:
         """
-        Fetches GEO accessions for the given GEO IDs from the NCBI E-Utilities.
+        Fetches GEO accessions for a single batch of GEO IDs from the NCBI E-Utilities.
 
-        :param geo_ids: GEO dataset IDs for which to fetch accessions.
+        :param geo_ids: GEO dataset IDs for which to fetch accessions (one batch).
         :return: List of GEO accessions in the same order.
         """
         try:

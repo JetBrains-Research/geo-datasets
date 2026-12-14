@@ -1,6 +1,7 @@
+import os
 import unittest
 from typing import Any
-from unittest.mock import Mock, ANY
+from unittest.mock import Mock, ANY, patch
 
 import requests
 
@@ -162,3 +163,49 @@ class TestELinkDatasetLinker(unittest.TestCase):
     def test_link_papers_to_datasets_empty_input(self):
         self.assertRaises(ValueError, self.linker.link_to_datasets, [])
         self.mock_session.post.assert_not_called()
+
+    def test_fetch_geo_accessions_splits_large_input_into_batches(self):
+        geo_ids = [str(i) for i in range(1200)]
+        self.mock_session.post.return_value = self.mock_efetch_response
+
+        result = self.linker._fetch_geo_accessions(geo_ids)
+
+        sent_batches = [call.kwargs["data"]["id"].split(",") for call in self.mock_session.post.call_args_list]
+        self.assertListEqual([len(batch) for batch in sent_batches], [500, 500, 200])
+        self.assertListEqual([uid for batch in sent_batches for uid in batch], geo_ids)
+        self.assertEqual(len(result), 2 * 3)
+
+    def test_fetch_geo_accessions_mapped_splits_large_input_into_batches(self):
+        geo_ids = [str(i) for i in range(1200)]
+        result: dict = {"112233": []}
+
+        with patch.object(self.linker, "_fetch_geo_accessions_mapped_batch") as batch_mock:
+            self.linker._fetch_geo_accessions_mapped(geo_ids, result)
+
+        batch_sizes = [len(call.args[0]) for call in batch_mock.call_args_list]
+        self.assertListEqual(batch_sizes, [500, 500, 200])
+
+
+@unittest.skipUnless(os.getenv("TEST_ELINK_LARGE_OUTPUT", "0") == "1",
+                     "Live NCBI test for large outputs is disabled.")
+class TestELinkDatasetLinkerLargeOutput(unittest.TestCase):
+    """
+    Live tests against NCBI E-Utilities for a PubMed paper with a very large
+    number of linked GEO datasets. Disabled by default; enable with
+    ``TEST_ELINK_LARGE_OUTPUT=1``.
+    """
+    PUBMED_ID = "22955616"
+    MIN_EXPECTED_IDS = 10000
+
+    def setUp(self):
+        self.linker = ELinkDatasetLinker(http_session=requests.Session())
+
+    def test_link_to_datasets_returns_more_than_10000_ids(self):
+        result = self.linker.link_to_datasets([self.PUBMED_ID])
+
+        self.assertGreater(len(result), self.MIN_EXPECTED_IDS)
+
+    def test_link_to_datasets_mapped_returns_more_than_10000_ids(self):
+        result = self.linker.link_to_datasets_mapped([self.PUBMED_ID])
+
+        self.assertGreater(len(result[self.PUBMED_ID]), self.MIN_EXPECTED_IDS)
