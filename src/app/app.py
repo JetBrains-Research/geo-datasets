@@ -33,6 +33,7 @@ from src.semantic_search.semantic_search import SemanticSearcher
 app = Flask(__name__)
 swagger = Swagger(app, template=swagger_template)
 CONFIG = Config(test=False)
+CONFIG.archive_parser_chunk_size = 1
 app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{CONFIG.geometadb_path}"
 
 db = SQLAlchemy(metadata=mapper_registry.metadata)
